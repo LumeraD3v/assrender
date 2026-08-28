@@ -1,6 +1,7 @@
 #include "ass_direct.h"
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <android/log.h>
 #include <ass/ass.h>
@@ -8,6 +9,15 @@
 #define LOG_TAG "assrender"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+static void ass_log_bridge(int level, const char *fmt, va_list args, void *data) {
+    (void)data;
+    if (level > 5) return;                    /* 6/7 are per-frame chatter */
+    char buf[512];
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    __android_log_print(level <= 2 ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO,
+                        LOG_TAG, "libass: %s", buf);
+}
 
 struct AssDirectContext {
     int width;
@@ -33,9 +43,9 @@ AssDirectContext *ass_direct_init(int width, int height, float font_scale) {
         free(ctx);
         return NULL;
     }
-    // Enable libass debug messages
-    ass_set_message_cb(ctx->ass_library,
-        (void (*)(int, const char *, va_list, void *))NULL, NULL);
+    /* A NULL callback MUTES libass entirely — which is how "no font found"
+       failed without a single log line. Forward everything noteworthy. */
+    ass_set_message_cb(ctx->ass_library, ass_log_bridge, NULL);
     ass_set_extract_fonts(ctx->ass_library, 1);
 
     ctx->ass_renderer = ass_renderer_init(ctx->ass_library);
