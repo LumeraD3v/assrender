@@ -1,6 +1,7 @@
 #include "ass_direct.h"
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <android/log.h>
 #include <ass/ass.h>
@@ -8,6 +9,15 @@
 #define LOG_TAG "assrender"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+static void ass_log_bridge(int level, const char *fmt, va_list args, void *data) {
+    (void)data;
+    if (level > 5) return;                    /* 6/7 are per-frame chatter */
+    char buf[512];
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    __android_log_print(level <= 2 ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO,
+                        LOG_TAG, "libass: %s", buf);
+}
 
 struct AssDirectContext {
     int width;
@@ -33,9 +43,9 @@ AssDirectContext *ass_direct_init(int width, int height, float font_scale) {
         free(ctx);
         return NULL;
     }
-    // Enable libass debug messages
-    ass_set_message_cb(ctx->ass_library,
-        (void (*)(int, const char *, va_list, void *))NULL, NULL);
+    /* A NULL callback MUTES libass entirely — which is how "no font found"
+       failed without a single log line. Forward everything noteworthy. */
+    ass_set_message_cb(ctx->ass_library, ass_log_bridge, NULL);
     ass_set_extract_fonts(ctx->ass_library, 1);
 
     ctx->ass_renderer = ass_renderer_init(ctx->ass_library);
@@ -49,9 +59,14 @@ AssDirectContext *ass_direct_init(int width, int height, float font_scale) {
     ass_set_storage_size(ctx->ass_renderer, width, height);
     ass_set_frame_size(ctx->ass_renderer, width, height);
     ass_set_font_scale(ctx->ass_renderer, (double)font_scale);
-    // Use fontconfig to discover system fonts (including CJK fallbacks)
-    ass_set_fonts(ctx->ass_renderer, NULL, "sans-serif",
-                  ASS_FONTPROVIDER_FONTCONFIG, NULL, 1);
+    /* FONTCONFIG is blind on Android — no /etc/fonts, so it enumerates
+       nothing and libass renders NOTHING, silently. The fix mpv-android uses:
+       hand libass ONE concrete default font file and let embedded MKV fonts
+       (ass_add_font) cover the typesetting. Roboto exists on every Android
+       device. Deliberately NOT ass_set_fonts_dir("/system/fonts"): that loads
+       every system font into RAM, which on a CJK-equipped TV is tens of MB. */
+    ass_set_fonts(ctx->ass_renderer, "/system/fonts/Roboto-Regular.ttf",
+                  "sans-serif", ASS_FONTPROVIDER_NONE, NULL, 1);
 
     LOGI("ass_direct initialized: %dx%d, font_scale=%.2f (with system fonts)", width, height, font_scale);
     return ctx;
@@ -84,9 +99,9 @@ void ass_direct_add_font(AssDirectContext *ctx, const char *name,
     if (!ctx || !data || data_size <= 0) return;
     ass_add_font(ctx->ass_library, name, (char *)data, data_size);
 
-    // Re-configure fonts after adding
-    ass_set_fonts(ctx->ass_renderer, NULL, "sans-serif",
-                  ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+    // Re-configure fonts after adding — same provider story as init.
+    ass_set_fonts(ctx->ass_renderer, "/system/fonts/Roboto-Regular.ttf",
+                  "sans-serif", ASS_FONTPROVIDER_NONE, NULL, 1);
 
     LOGI("Added font: %s (%d bytes)", name ? name : "unnamed", data_size);
 }
