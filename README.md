@@ -40,7 +40,34 @@ val player = ExoPlayer.Builder(context, AssRenderersFactory(context, assHandler)
         DefaultMediaSourceFactory(dataSourceFactory, AssExtractorsFactory(assHandler))
     )
     .build()
+assHandler.player = player
+
+// REQUIRED: mirror ExoPlayer's text-track selection into the handler.
+// The handler collects every ASS track's header and events but selects
+// nothing by itself — without this listener, activeTrackId stays -1,
+// no event is ever fed to libass, and nothing renders (with no error).
+player.addListener(object : Player.Listener {
+    override fun onTracksChanged(tracks: Tracks) {
+        var selected: Format? = null
+        for (g in tracks.groups) {
+            if (g.type != C.TRACK_TYPE_TEXT || !g.isSelected) continue
+            for (i in 0 until g.length) {
+                if (g.isTrackSelected(i)) { selected = g.getTrackFormat(i); break }
+            }
+        }
+        if (selected != null) assHandler.selectTrackByFormat(selected)
+        else assHandler.clearOverlay()   // subtitles switched off
+    }
+})
 ```
+
+> **Don't skip the listener.** The two factory swaps alone produce a library
+> that detects tracks, extracts fonts, and then renders nothing at all —
+> the most-reported integration failure. Also remember to actually attach
+> `SubtitleOverlayView` above your video surface, and to hide ExoPlayer's
+> built-in `subtitleView` while an ASS track is active, or dialogue renders
+> twice (once typeset, once as plain text underneath).
+
 
 ## Features
 
